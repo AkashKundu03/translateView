@@ -60,3 +60,25 @@ fastlane/report.xml
 fastlane/Preview.html
 fastlane/screenshots/**/*.png
 fastlane/test_output
+
+# --- Custom additions for translateView (MLKit translator module) ---
+
+# CocoaPods: do NOT commit vendor code
+Pods/
+
+# Xcode build artifacts
+DerivedData/
+build/
+Build/
+
+# Per-user Xcode junk (these leak your local machine state)
+*.xcuserstate
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+
+# macOS Finder junk
+.DS_Store
+
+# Any local secrets/keys
+gcp-key.json
+
