@@ -2,34 +2,74 @@ import SwiftUI
 import UIKit
 
 struct TranslateWorkspaceView: View {
-    // Fixed layout so height never jumps
+    // Layout constants
     private let pillHeight: CGFloat = 28
     private let editorHeight: CGFloat = 260
     
-    // Language list (UI labels)
-    private let allLangs = ["Auto-detect","English","Spanish","French","German","Italian","Hindi","Japanese","Polish","Portuguese"]
-    private let quickLangs = ["Spanish","French","German","Italian","Hindi","Japanese","Polish"]
+    // MARK: - Languages
+    // Final supported language set
+    private let allLangs = [
+        "Auto-detect",
+        "English",
+        "Dutch",
+        "French",
+        "German",
+        "Italian",
+        "Polish",
+        "Spanish",
+        "Swedish",
+        "Danish",
+        "Russian",
+        "Japanese",
+        "Portuguese"
+    ]
     
-    // Initial text (Summary + Key Points or anything you pass)
+    // Quick target chips
+    private let quickLangs = [
+        "Spanish",
+        "French",
+        "German",
+        "Italian",
+        "Portuguese",
+        "Russian",
+        "Japanese",
+        "Danish"
+    ]
+    
+    // Initial text
     private let initialText: String
     
-    // State
-    @State private var fromLang: String = "Auto-detect"
+    // MARK: - State
+    
+    // User's chosen source in the picker ("Auto-detect", "English", etc.)
+    @State private var fromLangSelection: String = "Auto-detect"
+    
+    // What we DISPLAY in the "From" pill. This updates live as we detect text.
+    @State private var fromLangDisplay: String   = "Auto-detect"
+    
+    // Target language for translation
     @State private var toLang: String = "Spanish"
+    
+    // Editable source text
     @State private var originalText: String
+    
+    // Output text
     @State private var translatedText: String = ""
+    
+    // Which text editor is active in the card
     @State private var mode: Mode = .original
+    
+    // Show spinner state
     @State private var isTranslating = false
-    private let translator = TranslatorService()   // ML Kit wrapper
+    
+    // Track if last detect was supported
+    @State private var lastDetectedSupported: Bool = true
+    
+    private let translator = TranslatorService()
     
     init(initialText: String = DemoText.combined) {
         self.initialText = initialText
         _originalText = State(initialValue: initialText)
-    }
-    
-    // Binding switches the editor between Original / Translated
-    private var activeBinding: Binding<String> {
-        mode == .original ? $originalText : $translatedText
     }
     
     var body: some View {
@@ -37,11 +77,25 @@ struct TranslateWorkspaceView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     
-                    // From / Swap / To
+                    // From / Swap / To row
                     HStack(spacing: 10) {
-                        LangMenu(title: "From", selection: $fromLang, langs: allLangs)
-                        SwapButton { swap(&fromLang, &toLang) }
-                        LangMenu(title: "To", selection: $toLang, langs: allLangs.filter { $0 != "Auto-detect" })
+                        LangMenu(
+                            title: "From",
+                            selection: $fromLangSelection,
+                            langs: allLangs,
+                            displayTextOverride: fromLangDisplay
+                        )
+                        
+                        SwapButton {
+                            swap(&fromLangSelection, &toLang)
+                            swap(&fromLangDisplay, &toLang)
+                        }
+                        
+                        LangMenu(
+                            title: "To",
+                            selection: $toLang,
+                            langs: allLangs.filter { $0 != "Auto-detect" }
+                        )
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
@@ -50,13 +104,16 @@ struct TranslateWorkspaceView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(quickLangs, id: \.self) { l in
-                                Chip(title: l, isSelected: l == toLang) { toLang = l }
+                                Chip(
+                                    title: l,
+                                    isSelected: l == toLang
+                                ) { toLang = l }
                             }
                         }
                         .padding(.horizontal, 20)
                     }
                     
-                    // Header row above the single editor
+                    // Header row above editor
                     HStack(spacing: 10) {
                         Text(mode == .original ? "CONTENT" : "TRANSLATED (\(toLang))")
                             .font(.caption.weight(.semibold))
@@ -82,11 +139,7 @@ struct TranslateWorkspaceView: View {
                     }
                     .padding(.horizontal, 20)
                     
-                   
-                    // Single, fixed-height, scrollable editor.
-                    // We render different TextEditors for original vs translated.
-                    // This avoids SwiftUI briefly producing invalid layout values
-                    // when we hot-swap the Binding.
+                    // Main card with text editor
                     Card {
                         if mode == .original {
                             TextEditor(text: $originalText)
@@ -94,6 +147,9 @@ struct TranslateWorkspaceView: View {
                                 .scrollContentBackground(.hidden)
                                 .textInputAutocapitalization(.sentences)
                                 .disableAutocorrection(false)
+                                .onChange(of: originalText) { newValue in
+                                    handleTextChanged(newValue)
+                                }
                         } else {
                             TextEditor(text: $translatedText)
                                 .frame(height: editorHeight)
@@ -103,7 +159,14 @@ struct TranslateWorkspaceView: View {
                         }
                     }
                     .padding(.horizontal, 20)
-
+                    
+                    // If unsupported language, surface message inline
+                    if fromLangSelection == "Auto-detect" && lastDetectedSupported == false {
+                        Text("This language is not supported for translation.")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(.red)
+                            .padding(.horizontal, 20)
+                    }
                     
                     // Translate button
                     Button {
@@ -113,10 +176,19 @@ struct TranslateWorkspaceView: View {
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
-                            .background(RoundedRectangle(cornerRadius: 14).fill(Color.accentColor))
+                            .background(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .fill(Color.accentColor)
+                            )
                             .foregroundStyle(.white)
                     }
-                    .disabled(originalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isTranslating)
+                    .disabled(
+                        originalText
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                            .isEmpty
+                        || isTranslating
+                        || (fromLangSelection == "Auto-detect" && lastDetectedSupported == false)
+                    )
                     .padding(.horizontal, 20)
                 }
                 .padding(.bottom, 24)
@@ -125,31 +197,85 @@ struct TranslateWorkspaceView: View {
         }
     }
     
-    private func translateNow() {
-        isTranslating = true
-        let src = originalText.trimmingCharacters(in: .whitespacesAndNewlines)
+    
+    // MARK: - Actions
+    
+    private func handleTextChanged(_ newValue: String) {
+        // Only auto-detect live if the user is currently in Auto-detect mode.
+        guard fromLangSelection == "Auto-detect" else { return }
         
-        translator.translate(text: src, from: fromLang, to: toLang) { result in
+        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            // Reset UI when text is cleared
+            fromLangDisplay = "Auto-detect"
+            lastDetectedSupported = true
+            return
+        }
+        
+        translator.identifySourceUI(for: trimmed) { detectedUI in
             DispatchQueue.main.async {
-                isTranslating = false
-                switch result {
-                case .success(let out):
-                    translatedText = out
-                    mode = .translated
-                case .failure(let err):
-                    // Fallback so UI stays responsive
-                    translatedText = "[\(toLang)] " + src
-                    print("Translate error full:", err)
-                    print("Translate error localized:", err.localizedDescription)
-                    mode = .translated
-
+                if detectedUI == "Unsupported" {
+                    fromLangDisplay = "Unsupported"
+                    lastDetectedSupported = false
+                } else {
+                    fromLangDisplay = detectedUI   // e.g. "Spanish"
+                    lastDetectedSupported = true
                 }
             }
         }
     }
-
     
-    // MARK: Small types/components
+    private func translateNow() {
+        isTranslating = true
+        
+        let src = originalText.trimmingCharacters(in: .whitespacesAndNewlines)
+        
+        // If we already know it's unsupported, bail fast with message
+        if fromLangSelection == "Auto-detect", lastDetectedSupported == false {
+            isTranslating = false
+            translatedText = "This language is not supported for translation."
+            mode = .translated
+            return
+        }
+        
+        if fromLangSelection == "Auto-detect" {
+            print("🔍 Detecting source language…")
+        }
+        
+        translator.translate(
+            text: src,
+            from: fromLangSelection,
+            to: toLang
+        ) { result in
+            DispatchQueue.main.async {
+                isTranslating = false
+                
+                switch result {
+                case .success(let translationResult):
+                    translatedText = translationResult.text
+                    mode = .translated
+                    
+                    // Update the displayed "From" label.
+                    // We DO NOT change fromLangSelection unless the user taps the picker.
+                    if fromLangSelection == "Auto-detect" {
+                        fromLangDisplay = translationResult.resolvedSourceUI
+                    } else {
+                        fromLangDisplay = fromLangSelection
+                    }
+                    
+                case .failure(let err):
+                    translatedText = "[\(toLang)] " + src
+                    print("⚠️ Translate error full:", err)
+                    print("⚠️ Translate error localized:", err.localizedDescription)
+                    mode = .translated
+                }
+            }
+        }
+    }
+    
+    
+    // MARK: - Small types/components
+    
     enum Mode { case original, translated }
     
     private struct ModePill: View {
@@ -161,13 +287,19 @@ struct TranslateWorkspaceView: View {
                     .font(.caption.weight(.semibold))
                     .frame(height: fixedHeight - 4)
                     .padding(.horizontal, 10)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(mode == .original ? Color.white : .clear))
+                    .background(
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(mode == .original ? Color.white : .clear)
+                    )
                 
                 Button("Translated") { mode = .translated }
                     .font(.caption.weight(.semibold))
                     .frame(height: fixedHeight - 4)
                     .padding(.horizontal, 10)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(mode == .translated ? Color.white : .clear))
+                    .background(
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(mode == .translated ? Color.white : .clear)
+                    )
             }
             .padding(2)
             .background(Color(.systemGray6))
@@ -175,24 +307,39 @@ struct TranslateWorkspaceView: View {
         }
     }
     
+    /// NOTE: this LangMenu now supports a `displayTextOverride`
+    /// so we can show "Spanish" (detected) even if the logical selection
+    /// is still "Auto-detect".
     private struct LangMenu: View {
         let title: String
         @Binding var selection: String
         let langs: [String]
+        var displayTextOverride: String? = nil
+        
         var body: some View {
             Menu {
-                ForEach(langs, id: \.self) { l in
-                    Button(l) { selection = l }
+                ForEach(langs, id: \.self) { lang in
+                    Button(lang) {
+                        selection = lang
+                    }
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Text(title).font(.caption).foregroundStyle(.secondary)
-                    Text(selection).font(.subheadline.weight(.semibold))
-                    Image(systemName: "chevron.down").font(.caption2)
+                    Text(title)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(displayTextOverride ?? selection)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color(.systemGray6)))
+                .background(
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(Color(.systemGray6))
+                )
             }
         }
     }
@@ -214,6 +361,7 @@ struct TranslateWorkspaceView: View {
         let title: String
         var isSelected: Bool = false
         var tap: () -> Void
+        
         var body: some View {
             Button(action: tap) {
                 Text(title)
@@ -222,9 +370,17 @@ struct TranslateWorkspaceView: View {
                     .padding(.vertical, 8)
                     .background(
                         Capsule(style: .continuous)
-                            .fill(isSelected ? Color.accentColor.opacity(0.15) : Color(.systemGray6))
+                            .fill(
+                                isSelected
+                                ? Color.accentColor.opacity(0.15)
+                                : Color(.systemGray6)
+                            )
                     )
-                    .foregroundStyle(isSelected ? Color.accentColor : .primary)
+                    .foregroundStyle(
+                        isSelected
+                        ? Color.accentColor
+                        : .primary
+                    )
             }
             .buttonStyle(.plain)
         }
@@ -235,14 +391,17 @@ struct TranslateWorkspaceView: View {
         var body: some View {
             VStack(alignment: .leading, spacing: 0) { content }
                 .padding(14)
-                .background(RoundedRectangle(cornerRadius: 16).fill(Color(.systemGray6)))
+                .background(
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(Color(.systemGray6))
+                )
         }
     }
     
     private enum DemoText {
         static let combined = """
 SUMMARY
-I am discussing the issue with the timing of Prata delivery, which is causing problems now.
+I am discussing the issue with the timing of new delivery, which is causing problems now.
 
 KEY POINTS
 • There is a problem related to the timing of Prata delivery.
